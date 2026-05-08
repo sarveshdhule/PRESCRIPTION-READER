@@ -1,0 +1,72 @@
+[
+  {"brand": "Crocin", "generic": "Paracetamol", "strength_mg": 500, "form": "Tablet", "stock_count": 100, "location": "Rack A, Shelf 1"},
+  {"brand": "Crocin", "generic": "Paracetamol", "strength_mg": 650, "form": "Tablet", "stock_count": 0, "location": "Rack A, Shelf 1"},
+  {"brand": "Dolo", "generic": "Paracetamol", "strength_mg": 650, "form": "Tablet", "stock_count": 50, "location": "Rack A, Shelf 1"},
+  {"brand": "Calpol", "generic": "Paracetamol", "strength_mg": 250, "form": "Tablet", "stock_count": 200, "location": "Rack A, Shelf 2"},
+  {"brand": "Calpol", "generic": "Paracetamol", "strength_mg": 500, "form": "Tablet", "stock_count": 0, "location": "Rack A, Shelf 2"},
+  {"brand": "Pacimol", "generic": "Paracetamol", "strength_mg": 500, "form": "Tablet", "stock_count": 300, "location": "Rack A, Shelf 3"},
+  
+  {"brand": "Augmentin", "generic": "Amoxicillin + Clavulanic Acid", "strength_mg": 625, "form": "Tablet", "stock_count": 0, "location": "Rack B, Shelf 1"},
+  {"brand": "Amoxyclav", "generic": "Amoxicillin + Clavulanic Acid", "strength_mg": 625, "form": "Tablet", "stock_count": 45, "location": "Rack B, Shelf 1"},
+  {"brand": "Amoxyclav", "generic": "Amoxicillin + Clavulanic Acid", "strength_mg": 375, "form": "Tablet", "stock_count": 50, "location": "Rack B, Shelf 1"},
+  {"brand": "Clavam", "generic": "Amoxicillin + Clavulanic Acid", "strength_mg": 625, "form": "Tablet", "stock_count": 80, "location": "Rack B, Shelf 2"},
+
+  {"brand": "Pan-D", "generic": "Pantoprazole + Domperidone", "strength_mg": 40, "form": "Capsule", "stock_count": 0, "location": "Rack C, Shelf 1"},
+  {"brand": "Pantop-D", "generic": "Pantoprazole + Domperidone", "strength_mg": 40, "form": "Capsule", "stock_count": 120, "location": "Rack C, Shelf 1"},
+
+  {"brand": "Pantop", "generic": "Pantoprazole", "strength_mg": 40, "form": "Tablet", "stock_count": 75, "location": "Rack C, Shelf 2"},
+  {"brand": "Pantop", "generic": "Pantoprazole", "strength_mg": 20, "form": "Tablet", "stock_count": 60, "location": "Rack C, Shelf 2"},
+  {"brand": "Pan", "generic": "Pantoprazole", "strength_mg": 40, "form": "Tablet", "stock_count": 90, "location": "Rack C, Shelf 2"},
+
+  {"brand": "Azee", "generic": "Azithromycin", "strength_mg": 500, "form": "Tablet", "stock_count": 0, "location": "Rack D, Shelf 1"},
+  {"brand": "Azee", "generic": "Azithromycin", "strength_mg": 250, "form": "Tablet", "stock_count": 50, "location": "Rack D, Shelf 1"},
+  {"brand": "Azithral", "generic": "Azithromycin", "strength_mg": 500, "form": "Tablet", "stock_count": 120, "location": "Rack D, Shelf 2"},
+  {"brand": "Azithral", "generic": "Azithromycin", "strength_mg": 250, "form": "Tablet", "stock_count": 40, "location": "Rack D, Shelf 2"},
+  {"brand": "Zithrox", "generic": "Azithromycin", "strength_mg": 500, "form": "Tablet", "stock_count": 80, "location": "Rack D, Shelf 3"},
+
+  {"brand": "Ventidox-M", "generic": "Doxofylline", "strength_mg": 400, "form": "Tablet", "stock_count": 0, "location": "Rack E, Shelf 1"},
+  {"brand": "Doxolin", "generic": "Doxofylline", "strength_mg": 400, "form": "Tablet", "stock_count": 150, "location": "Rack E, Shelf 1"},
+
+  {"brand": "Oncet CF", "generic": "Cetirizine", "strength_mg": 10, "form": "Tablet", "stock_count": 0, "location": "Rack E, Shelf 2"},
+  {"brand": "Cetzine", "generic": "Cetirizine", "strength_mg": 10, "form": "Tablet", "stock_count": 300, "location": "Rack E, Shelf 2"},
+  {"brand": "Alerid", "generic": "Cetirizine", "strength_mg": 10, "form": "Tablet", "stock_count": 120, "location": "Rack E, Shelf 3"},
+
+  {"brand": "Reswas", "generic": "Levocloperastine", "strength_mg": 10, "form": "Syrup", "stock_count": 0, "location": "Rack F, Shelf 1"},
+  {"brand": "Rapitus", "generic": "Levocloperastine", "strength_mg": 10, "form": "Syrup", "stock_count": 45, "location": "Rack F, Shelf 1"},
+
+  {"brand": "Predmet", "generic": "Methylprednisolone", "strength_mg": 16, "form": "Tablet", "stock_count": 0, "location": "Rack F, Shelf 2"},
+  {"brand": "Predmet", "generic": "Methylprednisolone", "strength_mg": 8, "form": "Tablet", "stock_count": 100, "location": "Rack F, Shelf 2"},
+  {"brand": "Predmet", "generic": "Methylprednisolone", "strength_mg": 4, "form": "Tablet", "stock_count": 60, "location": "Rack F, Shelf 2"},
+  {"brand": "Macpred", "generic": "Methylprednisolone", "strength_mg": 16, "form": "Tablet", "stock_count": 80, "location": "Rack F, Shelf 3"},
+  {"brand": "Macpred", "generic": "Methylprednisolone", "strength_mg": 8, "form": "Tablet", "stock_count": 150, "location": "Rack F, Shelf 3"},
+
+  {"brand": "Zenflox", "generic": "Ofloxacin", "strength_mg": 200, "form": "Tablet", "stock_count": 0, "location": "Rack G, Shelf 1"},
+  {"brand": "Zenflox", "generic": "Ofloxacin", "strength_mg": 400, "form": "Tablet", "stock_count": 50, "location": "Rack G, Shelf 1"},
+  {"brand": "Oflomac", "generic": "Ofloxacin", "strength_mg": 200, "form": "Tablet", "stock_count": 200, "location": "Rack G, Shelf 2"},
+
+  {"brand": "Cital", "generic": "Magaldrate + Simethicone", "strength_mg": 200, "form": "Syrup", "stock_count": 0, "location": "Rack H, Shelf 1"},
+  {"brand": "Ulgel", "generic": "Magaldrate + Simethicone", "strength_mg": 200, "form": "Syrup", "stock_count": 95, "location": "Rack H, Shelf 1"},
+
+  {"brand": "Rabemac DSR", "generic": "Rabeprazole + Domperidone", "strength_mg": 20, "form": "Capsule", "stock_count": 0, "location": "Rack I, Shelf 1"},
+  {"brand": "Rabium DSR", "generic": "Rabeprazole + Domperidone", "strength_mg": 20, "form": "Capsule", "stock_count": 110, "location": "Rack I, Shelf 1"},
+  {"brand": "Rabeloc RD", "generic": "Rabeprazole + Domperidone", "strength_mg": 20, "form": "Capsule", "stock_count": 70, "location": "Rack I, Shelf 2"},
+
+  {"brand": "Rabemac", "generic": "Rabeprazole", "strength_mg": 20, "form": "Tablet", "stock_count": 0, "location": "Rack I, Shelf 3"},
+  {"brand": "Rabium", "generic": "Rabeprazole", "strength_mg": 20, "form": "Tablet", "stock_count": 140, "location": "Rack I, Shelf 3"},
+
+  {"brand": "Zincovit", "generic": "Multivitamin + Multimineral + Grape Seed Extract", "strength_mg": 100, "form": "Tablet", "stock_count": 0, "location": "Rack J, Shelf 1"},
+  {"brand": "A to Z", "generic": "Multivitamin + Multimineral + Grape Seed Extract", "strength_mg": 100, "form": "Tablet", "stock_count": 250, "location": "Rack J, Shelf 1"},
+
+  {"brand": "Hifenac", "generic": "Aceclofenac", "strength_mg": 100, "form": "Tablet", "stock_count": 0, "location": "Rack K, Shelf 1"},
+  {"brand": "Zerodol", "generic": "Aceclofenac", "strength_mg": 100, "form": "Tablet", "stock_count": 300, "location": "Rack K, Shelf 1"},
+
+  {"brand": "Hifenac-P", "generic": "Aceclofenac + Paracetamol", "strength_mg": 100, "form": "Tablet", "stock_count": 0, "location": "Rack K, Shelf 2"},
+  {"brand": "Zerodol-P", "generic": "Aceclofenac + Paracetamol", "strength_mg": 100, "form": "Tablet", "stock_count": 400, "location": "Rack K, Shelf 2"},
+  {"brand": "Aldigesic-P", "generic": "Aceclofenac + Paracetamol", "strength_mg": 100, "form": "Tablet", "stock_count": 150, "location": "Rack K, Shelf 3"},
+
+  {"brand": "Meftal-Spas", "generic": "Mefenamic Acid + Dicyclomine", "strength_mg": 250, "form": "Tablet", "stock_count": 0, "location": "Rack L, Shelf 1"},
+  {"brand": "Colimex", "generic": "Mefenamic Acid + Dicyclomine", "strength_mg": 250, "form": "Tablet", "stock_count": 90, "location": "Rack L, Shelf 1"},
+
+  {"brand": "Shelcal", "generic": "Calcium + Vitamin D3", "strength_mg": 500, "form": "Tablet", "stock_count": 0, "location": "Rack M, Shelf 1"},
+  {"brand": "Gemcal", "generic": "Calcium + Vitamin D3", "strength_mg": 500, "form": "Tablet", "stock_count": 220, "location": "Rack M, Shelf 1"}
+]

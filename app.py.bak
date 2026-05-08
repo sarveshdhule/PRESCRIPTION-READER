@@ -1,0 +1,388 @@
+import streamlit as st
+from PIL import Image, ImageDraw, ImageFont
+from io import BytesIO
+import json
+import re
+import base64
+
+# ─── Page Config ───
+st.set_page_config(page_title="Prescription Reader", page_icon="💊", layout="centered")
+
+# ─── Custom CSS for a polished look ───
+st.markdown("""
+<style>
+    .stApp {
+        background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+        color: #e0e0e0;
+    }
+    .main-title {
+        text-align: center;
+        font-size: 2.5rem;
+        font-weight: 800;
+        background: linear-gradient(90deg, #00d2ff, #3a7bd5);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 0.2rem;
+    }
+    .sub-title {
+        text-align: center;
+        color: #a0a0c0;
+        font-size: 1.05rem;
+        margin-bottom: 2rem;
+    }
+    .medicine-card {
+        background: rgba(255,255,255,0.06);
+        border: 1px solid rgba(255,255,255,0.1);
+        border-radius: 12px;
+        padding: 18px 22px;
+        margin-bottom: 14px;
+        backdrop-filter: blur(10px);
+    }
+    .med-name {
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: #00d2ff;
+    }
+    .med-detail {
+        color: #c0c0d8;
+        font-size: 0.95rem;
+        margin-top: 4px;
+    }
+    .raw-text-box {
+        background: rgba(0,0,0,0.3);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 10px;
+        padding: 16px;
+        font-family: 'Courier New', monospace;
+        color: #b0b0d0;
+        font-size: 0.9rem;
+        white-space: pre-wrap;
+    }
+</style>
+""", unsafe_allow_html=True)
+
+# ─── Title ───
+st.markdown('<div class="main-title">💊 Prescription Reader AI</div>', unsafe_allow_html=True)
+st.markdown('<div class="sub-title">Upload a handwritten prescription. Powered by AI Vision.</div>', unsafe_allow_html=True)
+
+# ─── The shared prompt for all providers ───
+PRESCRIPTION_PROMPT = """You are an expert pharmacist and medical professional. 
+Analyze this handwritten doctor's prescription image carefully.
+
+Extract ALL information you can see and return it as a JSON object with this structure:
+{
+    "doctor_name": "name if visible, else null",
+    "patient_name": "name if visible, else null",
+    "date": "date if visible, else null",
+    "medicines": [
+        {
+            "name": "exact medicine/drug name",
+            "dosage": "dosage like 500mg, 10ml etc.",
+            "frequency": "how often like 1-0-1, twice daily, BD etc.",
+            "duration": "for how many days if mentioned",
+            "instructions": "before/after food, any special notes"
+        }
+    ],
+    "diagnosis": "diagnosis/condition if mentioned, else null",
+    "raw_text": "complete raw text you can read from the prescription, line by line"
+}
+
+IMPORTANT RULES:
+- Be as accurate as possible with medicine names. If you're unsure, give your best guess and add (uncertain) next to it.
+- Indian brand names are common (e.g., Crocin, Dolo, Augmentin, Pan-D, Shelcal, Azithral). Recognize them.
+- Dosage abbreviations: OD=once daily, BD=twice daily, TDS=thrice daily, SOS=as needed, HS=at bedtime.
+- Return ONLY the JSON, no extra text or markdown formatting."""
+
+
+def image_to_base64(pil_image):
+    """Convert PIL Image to base64 string for API calls."""
+    buf = BytesIO()
+    pil_image.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("utf-8")
+
+
+def call_gemini(api_key, img):
+    """Call Google Gemini API."""
+    import google.generativeai as genai
+    genai.configure(api_key=api_key)
+    model = genai.GenerativeModel("gemini-2.0-flash")
+    response = model.generate_content([PRESCRIPTION_PROMPT, img])
+    return response.text.strip()
+
+
+def call_groq(api_key, img):
+    """Call Groq API with Llama 4 Scout vision model."""
+    from groq import Groq
+    client = Groq(api_key=api_key)
+    b64 = image_to_base64(img)
+    response = client.chat.completions.create(
+        model="meta-llama/llama-4-scout-17b-16e-instruct",
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": PRESCRIPTION_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{b64}"},
+                    },
+                ],
+            }
+        ],
+        temperature=0.2,
+        max_completion_tokens=2048,
+    )
+    return response.choices[0].message.content.strip()
+
+
+def call_mistral(api_key, img):
+    """Call Mistral API with Mistral Small vision model (pixtral)."""
+    from mistralai import Mistral
+    client = Mistral(api_key=api_key)
+    b64 = image_to_base64(img)
+    response = client.chat.complete(
+        model="mistral-small-latest",
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": PRESCRIPTION_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": f"data:image/png;base64,{b64}",
+                    },
+                ],
+            }
+        ],
+        temperature=0.2,
+        max_tokens=2048,
+    )
+    return response.choices[0].message.content.strip()
+
+
+# ─── Sidebar: Provider & API Key ───
+with st.sidebar:
+    st.header("⚙️ Settings")
+    
+    provider = st.selectbox(
+        "🤖 AI Provider",
+        ["Groq (Free — Recommended)", "Google Gemini", "Mistral AI"],
+        help="Choose which AI service to use for reading prescriptions."
+    )
+
+    if provider == "Groq (Free — Recommended)":
+        api_key = st.text_input(
+            "Groq API Key", type="password",
+            help="Get a FREE key from https://console.groq.com/keys"
+        )
+        st.markdown("""
+        **🟢 Groq — Best free option!**
+        1. Go to [console.groq.com/keys](https://console.groq.com/keys)
+        2. Sign up (free) → Create API Key
+        3. Paste it above
+        
+        *Uses Llama 4 Scout vision — very generous free tier!*
+        """)
+    elif provider == "Google Gemini":
+        api_key = st.text_input(
+            "Gemini API Key", type="password",
+            help="Get a FREE key from https://aistudio.google.com/apikey"
+        )
+        st.markdown("""
+        **Google Gemini**
+        1. Go to [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+        2. Sign in → Create API Key
+        3. Paste it above
+        """)
+    else:  # Mistral
+        api_key = st.text_input(
+            "Mistral API Key", type="password",
+            help="Get a FREE key from https://console.mistral.ai/api-keys"
+        )
+        st.markdown("""
+        **Mistral AI**
+        1. Go to [console.mistral.ai](https://console.mistral.ai/api-keys)
+        2. Sign up (free tier available) → Create API Key  
+        3. Paste it above
+        
+        *Uses Mistral Small with Pixtral vision.*
+        """)
+
+# ─── File Uploader ───
+uploaded_file = st.file_uploader("📤 Upload Prescription Image", type=["jpg", "png", "jpeg", "webp"])
+
+if uploaded_file is not None:
+    img = Image.open(uploaded_file)
+    # Convert to RGB if necessary (handles RGBA, palette images, etc.)
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    st.image(img, caption="Uploaded Prescription", use_container_width=True)
+
+    if not api_key:
+        st.warning("⬅️ Please enter your API key in the sidebar to analyze the prescription.")
+        st.stop()
+
+    # ─── Analyze ───
+    if st.button("🔍 Analyze Prescription", type="primary", use_container_width=True):
+        with st.spinner("🧠 AI is reading your prescription..."):
+            try:
+                # Call the selected provider
+                if provider == "Groq (Free — Recommended)":
+                    raw_response = call_groq(api_key, img)
+                elif provider == "Google Gemini":
+                    raw_response = call_gemini(api_key, img)
+                else:
+                    raw_response = call_mistral(api_key, img)
+
+                # Clean markdown fences if present
+                cleaned = raw_response
+                if "```" in cleaned:
+                    cleaned = re.sub(r'```(?:json)?\s*', '', cleaned)
+                    cleaned = re.sub(r'\s*```', '', cleaned)
+                cleaned = cleaned.strip()
+
+                data = json.loads(cleaned)
+
+                # ─── Display Results ───
+                st.success("✅ Prescription analyzed successfully!")
+
+                # Patient & Doctor info
+                col1, col2, col3 = st.columns(3)
+                with col1:
+                    if data.get("doctor_name"):
+                        st.metric("👨‍⚕️ Doctor", data["doctor_name"])
+                with col2:
+                    if data.get("patient_name"):
+                        st.metric("🧑 Patient", data["patient_name"])
+                with col3:
+                    if data.get("date"):
+                        st.metric("📅 Date", data["date"])
+
+                if data.get("diagnosis"):
+                    st.info(f"🩺 **Diagnosis:** {data['diagnosis']}")
+
+                # Medicines
+                st.subheader("💊 Medicines Found")
+                medicines = data.get("medicines", [])
+                if medicines:
+                    for i, med in enumerate(medicines, 1):
+                        name = med.get("name", "Unknown")
+                        dosage = med.get("dosage", "—")
+                        freq = med.get("frequency", "—")
+                        duration = med.get("duration", "—")
+                        instructions = med.get("instructions", "—")
+
+                        st.markdown(f"""
+                        <div class="medicine-card">
+                            <div class="med-name">💊 {i}. {name}</div>
+                            <div class="med-detail">
+                                <b>Dosage:</b> {dosage} &nbsp;|&nbsp; 
+                                <b>Frequency:</b> {freq} &nbsp;|&nbsp; 
+                                <b>Duration:</b> {duration}<br>
+                                <b>Instructions:</b> {instructions}
+                            </div>
+                        </div>
+                        """, unsafe_allow_html=True)
+                else:
+                    st.warning("No medicines could be identified.")
+
+                # Raw text
+                with st.expander("📝 Raw Extracted Text"):
+                    raw = data.get("raw_text", "N/A")
+                    st.markdown(f'<div class="raw-text-box">{raw}</div>', unsafe_allow_html=True)
+
+                # ─── Downloadable Summary ───
+                summary_lines = ["PRESCRIPTION SUMMARY", "=" * 40]
+                if data.get("doctor_name"):
+                    summary_lines.append(f"Doctor: {data['doctor_name']}")
+                if data.get("patient_name"):
+                    summary_lines.append(f"Patient: {data['patient_name']}")
+                if data.get("date"):
+                    summary_lines.append(f"Date: {data['date']}")
+                if data.get("diagnosis"):
+                    summary_lines.append(f"Diagnosis: {data['diagnosis']}")
+                summary_lines.append("")
+                summary_lines.append("MEDICINES:")
+                summary_lines.append("-" * 40)
+                for i, med in enumerate(medicines, 1):
+                    summary_lines.append(f"{i}. {med.get('name', 'Unknown')}")
+                    summary_lines.append(f"   Dosage: {med.get('dosage', '—')}")
+                    summary_lines.append(f"   Frequency: {med.get('frequency', '—')}")
+                    summary_lines.append(f"   Duration: {med.get('duration', '—')}")
+                    summary_lines.append(f"   Instructions: {med.get('instructions', '—')}")
+                    summary_lines.append("")
+
+                summary_text = "\n".join(summary_lines)
+                st.download_button(
+                    label="📥 Download Summary as Text",
+                    data=summary_text,
+                    file_name="prescription_summary.txt",
+                    mime="text/plain",
+                    use_container_width=True
+                )
+
+                # ─── Generate Readable Image ───
+                def generate_readable_image(data):
+                    medicines = data.get("medicines", [])
+                    line_count = 6 + len(medicines) * 5
+                    width, height = 900, max(600, 80 + line_count * 22)
+                    output_img = Image.new('RGB', (width, height), color='#1a1a2e')
+                    draw = ImageDraw.Draw(output_img)
+                    font = ImageFont.load_default()
+
+                    y = 30
+                    draw.text((30, y), "PRESCRIPTION SUMMARY", fill='#00d2ff', font=font)
+                    y += 30
+                    draw.line([(30, y), (width - 30, y)], fill='#3a3a5c', width=1)
+                    y += 15
+
+                    if data.get("doctor_name"):
+                        draw.text((30, y), f"Doctor: {data['doctor_name']}", fill='#e0e0e0', font=font)
+                        y += 22
+                    if data.get("patient_name"):
+                        draw.text((30, y), f"Patient: {data['patient_name']}", fill='#e0e0e0', font=font)
+                        y += 22
+                    if data.get("date"):
+                        draw.text((30, y), f"Date: {data['date']}", fill='#e0e0e0', font=font)
+                        y += 22
+                    if data.get("diagnosis"):
+                        draw.text((30, y), f"Diagnosis: {data['diagnosis']}", fill='#ffa726', font=font)
+                        y += 22
+
+                    y += 10
+                    draw.line([(30, y), (width - 30, y)], fill='#3a3a5c', width=1)
+                    y += 15
+                    draw.text((30, y), "MEDICINES:", fill='#00d2ff', font=font)
+                    y += 25
+
+                    for i, med in enumerate(medicines, 1):
+                        draw.text((30, y), f"{i}. {med.get('name', 'Unknown')}", fill='#4fc3f7', font=font)
+                        y += 20
+                        draw.text((50, y), f"Dosage: {med.get('dosage', '-')}  |  Frequency: {med.get('frequency', '-')}", fill='#b0b0d0', font=font)
+                        y += 20
+                        draw.text((50, y), f"Duration: {med.get('duration', '-')}  |  Instructions: {med.get('instructions', '-')}", fill='#b0b0d0', font=font)
+                        y += 28
+
+                    buf = BytesIO()
+                    output_img.save(buf, format="PNG")
+                    return buf
+
+                output_buf = generate_readable_image(data)
+                st.subheader("🖼️ Readable Output Image")
+                st.image(output_buf, use_container_width=True)
+                st.download_button(
+                    label="📥 Download Readable Image",
+                    data=output_buf.getvalue(),
+                    file_name="readable_prescription.png",
+                    mime="image/png",
+                    use_container_width=True
+                )
+
+            except json.JSONDecodeError:
+                st.error("⚠️ AI returned an unexpected format. Raw response:")
+                st.code(raw_response)
+            except Exception as e:
+                error_msg = str(e)
+                st.error(f"❌ Error: {error_msg}")
+                if any(kw in error_msg.upper() for kw in ["API_KEY", "401", "403", "AUTHENTICATION", "RATE_LIMIT", "QUOTA"]):
+                    st.info("💡 Your API key might be invalid or rate-limited. Try a different provider from the sidebar.")

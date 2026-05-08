@@ -1,0 +1,14 @@
+streamlit
+google-generativeai
+groq
+mistralai
+pillow
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+pymongo
+rapidfuzz
+opencv-python-headless
+aiohttp
+spacy
