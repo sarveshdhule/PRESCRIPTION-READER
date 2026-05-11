@@ -38,6 +38,7 @@ def get_db():
         # Create indexes
         _db.prescriptions.create_index([("created_at", DESCENDING)])
         _db.prescriptions.create_index("filename")
+        _db.users.create_index("username", unique=True)
 
         return _db
     except ConnectionFailure as e:
@@ -52,16 +53,17 @@ def is_connected() -> bool:
     return db is not None
 
 
-def save_prescription(filename: str, raw_text: str, result: dict) -> dict:
+def save_prescription(username: str, filename: str, raw_text: str, result: dict) -> dict:
     """
     Save a prescription result to MongoDB.
     Returns the saved document with its _id converted to string id.
     """
     db = get_db()
     if db is None:
-        return _fallback_doc(filename, raw_text, result)
+        return _fallback_doc(username, filename, raw_text, result)
 
     doc = {
+        "username": username,
         "filename": filename,
         "raw_text": raw_text,
         "result": result,
@@ -72,6 +74,7 @@ def save_prescription(filename: str, raw_text: str, result: dict) -> dict:
 
     return {
         "id": str(inserted.inserted_id),
+        "username": username,
         "filename": filename,
         "raw_text": raw_text,
         "result": result,
@@ -79,7 +82,7 @@ def save_prescription(filename: str, raw_text: str, result: dict) -> dict:
     }
 
 
-def list_prescriptions(limit: int = 20) -> list[dict]:
+def list_prescriptions(username: str, limit: int = 20) -> list[dict]:
     """
     Retrieve recent prescriptions from MongoDB.
     """
@@ -88,7 +91,7 @@ def list_prescriptions(limit: int = 20) -> list[dict]:
         return []
 
     cursor = db.prescriptions.find(
-        {},
+        {"username": username},
         {"_id": 1, "filename": 1, "raw_text": 1, "result": 1, "created_at": 1}
     ).sort("created_at", DESCENDING).limit(limit)
 
@@ -133,7 +136,7 @@ def lookup_indian_drug(drug_name: str) -> Optional[str]:
     return None
 
 
-def get_prescription(doc_id: str) -> Optional[dict]:
+def get_prescription(username: str, doc_id: str) -> Optional[dict]:
     """
     Get a single prescription by its MongoDB ObjectId string.
     """
@@ -143,7 +146,7 @@ def get_prescription(doc_id: str) -> Optional[dict]:
         return None
 
     try:
-        doc = db.prescriptions.find_one({"_id": ObjectId(doc_id)})
+        doc = db.prescriptions.find_one({"_id": ObjectId(doc_id), "username": username})
     except Exception:
         return None
 
@@ -159,11 +162,12 @@ def get_prescription(doc_id: str) -> Optional[dict]:
     }
 
 
-def _fallback_doc(filename: str, raw_text: str, result: dict) -> dict:
+def _fallback_doc(username: str, filename: str, raw_text: str, result: dict) -> dict:
     """Create a document when MongoDB is unavailable."""
     import time
     return {
         "id": str(int(time.time())),
+        "username": username,
         "filename": filename,
         "raw_text": raw_text,
         "result": result,
@@ -220,7 +224,7 @@ def save_correction(ocr_text: str, corrected_to: str) -> bool:
         return False
 
 
-def deduct_inventory(brand: str, quantity: int) -> bool:
+def deduct_inventory(username: str, brand: str, quantity: int) -> bool:
     """Deduct stock from inventory for a specific brand."""
     db = get_db()
     if db is None or quantity <= 0:
@@ -228,11 +232,17 @@ def deduct_inventory(brand: str, quantity: int) -> bool:
 
     try:
         result = db.inventory.update_one(
-            {"brand": brand, "stock_count": {"$gte": quantity}},
+            {"username": username, "brand": brand, "stock_count": {"$gte": quantity}},
             {"$inc": {"stock_count": -quantity}},
         )
         if result.modified_count > 0:
             logger.info(f"Deducted {quantity} units of {brand} from inventory.")
+            db.dispense_history.insert_one({
+                "username": username,
+                "brand": brand,
+                "quantity": quantity,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            })
             return True
         else:
             logger.warning(f"Could not deduct {quantity} of {brand} — insufficient stock.")
@@ -240,3 +250,152 @@ def deduct_inventory(brand: str, quantity: int) -> bool:
     except Exception as e:
         logger.error(f"Error deducting inventory: {e}")
         return False
+
+
+def get_inventory_summary(username: str) -> dict:
+    """Get the most asked medicine for week, month, and year."""
+    from datetime import datetime, timedelta, timezone
+    db = get_db()
+    if db is None:
+        return {"week": None, "month": None, "year": None}
+
+    now = datetime.now(timezone.utc)
+    week_ago = (now - timedelta(days=7)).isoformat()
+    month_ago = (now - timedelta(days=30)).isoformat()
+    year_ago = (now - timedelta(days=365)).isoformat()
+
+    def get_top_brand(since_iso: str) -> Optional[dict]:
+        pipeline = [
+            {"$match": {"username": username, "timestamp": {"$gte": since_iso}}},
+            {"$group": {"_id": "$brand", "total_quantity": {"$sum": "$quantity"}}},
+            {"$sort": {"total_quantity": -1}},
+            {"$limit": 1}
+        ]
+        res = list(db.dispense_history.aggregate(pipeline))
+        if res:
+            return {"brand": res[0]["_id"], "quantity": res[0]["total_quantity"]}
+        return None
+
+    return {
+        "week": get_top_brand(week_ago),
+        "month": get_top_brand(month_ago),
+        "year": get_top_brand(year_ago),
+    }
+
+def get_inventory(username: str) -> list[dict]:
+    """Retrieve all inventory items for a specific user."""
+    db = get_db()
+    if db is None:
+        return []
+    
+    cursor = db.inventory.find({"username": username}).sort("brand", 1)
+    results = []
+    for doc in cursor:
+        results.append({
+            "id": str(doc["_id"]),
+            "brand": doc.get("brand", ""),
+            "generic": doc.get("generic", ""),
+            "strength_mg": doc.get("strength_mg", ""),
+            "form": doc.get("form", ""),
+            "location": doc.get("location", ""),
+            "stock_count": doc.get("stock_count", 0),
+        })
+    return results
+
+
+def add_inventory_item(username: str, item: dict) -> Optional[dict]:
+    """Add a new inventory item."""
+    db = get_db()
+    if db is None:
+        return None
+    
+    doc = {
+        "username": username,
+        "brand": item.get("brand", "").strip(),
+        "generic": item.get("generic", "").strip(),
+        "strength_mg": item.get("strength_mg", "").strip(),
+        "form": item.get("form", "").strip(),
+        "location": item.get("location", "").strip(),
+        "stock_count": int(item.get("stock_count", 0)),
+    }
+    
+    try:
+        inserted = db.inventory.insert_one(doc)
+        doc["id"] = str(inserted.inserted_id)
+        del doc["_id"]
+        return doc
+    except Exception as e:
+        logger.error(f"Error adding inventory: {e}")
+        return None
+
+
+def update_inventory_item(username: str, item_id: str, updates: dict) -> bool:
+    """Update an existing inventory item."""
+    from bson import ObjectId
+    db = get_db()
+    if db is None:
+        return False
+    
+    allowed_fields = {"brand", "generic", "strength_mg", "form", "location", "stock_count"}
+    update_doc = {k: v for k, v in updates.items() if k in allowed_fields}
+    if "stock_count" in update_doc:
+        update_doc["stock_count"] = int(update_doc["stock_count"])
+    
+    if not update_doc:
+        return False
+        
+    try:
+        result = db.inventory.update_one(
+            {"_id": ObjectId(item_id), "username": username},
+            {"$set": update_doc}
+        )
+        return result.modified_count > 0 or result.matched_count > 0
+    except Exception as e:
+        logger.error(f"Error updating inventory: {e}")
+        return False
+
+
+def delete_inventory_item(username: str, item_id: str) -> bool:
+    """Delete an inventory item."""
+    from bson import ObjectId
+    db = get_db()
+    if db is None:
+        return False
+        
+    try:
+        result = db.inventory.delete_one({"_id": ObjectId(item_id), "username": username})
+        return result.deleted_count > 0
+    except Exception as e:
+        logger.error(f"Error deleting inventory: {e}")
+        return False
+
+
+def get_user_by_username(username: str) -> Optional[dict]:
+    """Fetch a single user by normalized username."""
+    db = get_db()
+    if db is None:
+        return None
+    return db.users.find_one({"username": username.strip().lower()})
+
+
+def create_user(username: str, password_hash: str) -> Optional[dict]:
+    """Create a user in users collection and return safe payload."""
+    db = get_db()
+    if db is None:
+        return None
+    uname = username.strip().lower()
+    doc = {
+        "username": uname,
+        "password_hash": password_hash,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        inserted = db.users.insert_one(doc)
+        return {
+            "id": str(inserted.inserted_id),
+            "username": uname,
+            "created_at": doc["created_at"],
+        }
+    except Exception as e:
+        logger.error("Error creating user: %s", e)
+        return None

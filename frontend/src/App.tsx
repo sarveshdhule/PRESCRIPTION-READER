@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import { healthCheck, listPrescriptions, uploadPrescription, confirmPrescription, dispenseMedicines } from './api'
-import type { PrescriptionListItem, ProcessResult, Phase1Result, Medicine, DispenseResult } from './types'
+import {
+  healthCheck,
+  listPrescriptions,
+  uploadPrescription,
+  confirmPrescription,
+  dispenseMedicines,
+  loginUser,
+  registerUser,
+  setAuthToken,
+  clearAuthToken,
+} from './api'
+import type { PrescriptionListItem, ProcessResult, Phase1Result, Medicine, DispenseResult, UserProfile } from './types'
+import InventoryManager from './InventoryManager'
 import './App.css'
 
 function severityClass(s: string): string {
@@ -44,6 +55,13 @@ const EMPTY_MED: Medicine = {
 }
 
 function App() {
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login')
+  const [mainTab, setMainTab] = useState<'scanner' | 'inventory'>('scanner')
+  const [authUser, setAuthUser] = useState<UserProfile | null>(null)
+  const [authLoading, setAuthLoading] = useState(false)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+
   const [apiOk, setApiOk] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -70,12 +88,63 @@ function App() {
       .catch(() => setHistory([]))
   }, [])
 
+  // Restore auth session from stored JWT on page load
   useEffect(() => {
     healthCheck()
       .then(() => setApiOk(true))
       .catch(() => setApiOk(false))
-    refreshHistory()
+
+    const storedToken = localStorage.getItem('medisys_jwt_token')
+    if (storedToken) {
+      try {
+        // Decode JWT payload (base64) to get username
+        const payload = JSON.parse(atob(storedToken.split('.')[1]))
+        const exp = payload.exp as number
+        if (exp && Date.now() / 1000 < exp) {
+          setAuthUser({ username: payload.sub })
+          refreshHistory()
+        } else {
+          // Token expired — clear it
+          localStorage.removeItem('medisys_jwt_token')
+        }
+      } catch {
+        localStorage.removeItem('medisys_jwt_token')
+      }
+    }
   }, [refreshHistory])
+
+  const onAuthSubmit = async () => {
+    setError(null)
+    if (!username.trim() || !password.trim()) {
+      setError('Please enter username and password.')
+      return
+    }
+    setAuthLoading(true)
+    try {
+      const res = authTab === 'login'
+        ? await loginUser(username.trim(), password)
+        : await registerUser(username.trim(), password)
+      setAuthToken(res.access_token)
+      setAuthUser(res.user)
+      setPassword('')
+      refreshHistory()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Authentication failed')
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const onLogout = () => {
+    clearAuthToken()
+    setAuthUser(null)
+    setHistory([])
+    setPhase1(null)
+    setResult(null)
+    setEditedMeds([])
+    setDispensed({})
+    setDispensing({})
+  }
 
   // Reset everything for a new scan
   const resetAll = () => {
@@ -237,12 +306,193 @@ function App() {
         </div>
         <div className={`status ${apiOk ? 'ok' : apiOk === false ? 'bad' : ''}`}>
           {apiOk === null && 'Checking API…'}
-          {apiOk === true && 'API connected'}
-          {apiOk === false && 'API offline — start backend on port 8000'}
+          {apiOk === true && '● API connected'}
+          {apiOk === false && '✕ API offline — start backend on port 8000'}
         </div>
+        {authUser && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {mainTab === 'scanner' ? (
+              <button
+                onClick={() => setMainTab('inventory')}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '8px',
+                  border: '1.5px solid rgba(20,184,166,0.6)',
+                  background: 'linear-gradient(135deg,rgba(20,184,166,0.22),rgba(13,148,136,0.18))',
+                  color: '#5eead4',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontSize: '0.9rem',
+                  letterSpacing: '0.01em',
+                  boxShadow: '0 0 12px rgba(20,184,166,0.2)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                📦 Inventory &rarr;
+              </button>
+            ) : (
+              <button
+                onClick={() => setMainTab('scanner')}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: '8px',
+                  border: '1.5px solid rgba(255,255,255,0.15)',
+                  background: 'rgba(255,255,255,0.07)',
+                  color: '#cbd5e1',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontSize: '0.9rem',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                &larr; Scanner
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       <main className="main">
+        {!authUser && (
+          <section className="panel auth-panel">
+            <h2>{authTab === 'login' ? 'Sign in to MediSys' : 'Create your MediSys account'}</h2>
+            <p className="hint">
+              Use your account to access protected prescription endpoints.
+            </p>
+            <div className="auth-tabs">
+              <button
+                type="button"
+                className={authTab === 'login' ? 'auth-tab active' : 'auth-tab'}
+                onClick={() => setAuthTab('login')}
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                className={authTab === 'register' ? 'auth-tab active' : 'auth-tab'}
+                onClick={() => setAuthTab('register')}
+              >
+                Register
+              </button>
+            </div>
+            <div className="auth-form">
+              <label>
+                Username
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Enter username"
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                />
+              </label>
+              <button
+                type="button"
+                className="auth-submit"
+                disabled={authLoading}
+                onClick={onAuthSubmit}
+              >
+                {authLoading ? 'Please wait...' : authTab === 'login' ? 'Login' : 'Register'}
+              </button>
+            </div>
+            {error && <div className="error-banner">{error}</div>}
+          </section>
+        )}
+
+
+
+        {authUser && (
+          <section className="panel user-panel">
+            {/* Top row: welcome + logout */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '1.1rem' }}>
+                  👋 Welcome back, <span style={{ color: '#5eead4' }}>{authUser.username}</span>
+                </h2>
+                <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: '0.82rem' }}>MediSys Pharmacy Platform</p>
+              </div>
+              <button type="button" className="logout-btn" onClick={onLogout}>
+                Logout
+              </button>
+            </div>
+
+            {/* Navigation cards */}
+            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => setMainTab('scanner')}
+                style={{
+                  flex: 1,
+                  minWidth: '200px',
+                  padding: '20px 24px',
+                  borderRadius: '12px',
+                  border: mainTab === 'scanner'
+                    ? '2px solid rgba(94,234,212,0.7)'
+                    : '1.5px solid rgba(255,255,255,0.1)',
+                  background: mainTab === 'scanner'
+                    ? 'linear-gradient(135deg,rgba(20,184,166,0.28),rgba(13,148,136,0.18))'
+                    : 'rgba(255,255,255,0.04)',
+                  color: mainTab === 'scanner' ? '#5eead4' : '#94a3b8',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontSize: '1rem',
+                  textAlign: 'left',
+                  transition: 'all 0.2s',
+                  boxShadow: mainTab === 'scanner' ? '0 0 20px rgba(20,184,166,0.15)' : 'none',
+                }}
+              >
+                <div style={{ fontSize: '1.6rem', marginBottom: '8px' }}>🔍</div>
+                <div style={{ fontSize: '1rem', fontWeight: 700 }}>Prescription Scanner</div>
+                <div style={{ fontSize: '0.78rem', marginTop: '4px', color: mainTab === 'scanner' ? 'rgba(94,234,212,0.75)' : '#475569' }}>
+                  Upload, analyze &amp; dispense prescriptions
+                </div>
+              </button>
+
+              <button
+                onClick={() => setMainTab('inventory')}
+                style={{
+                  flex: 1,
+                  minWidth: '200px',
+                  padding: '20px 24px',
+                  borderRadius: '12px',
+                  border: mainTab === 'inventory'
+                    ? '2px solid rgba(165,180,252,0.7)'
+                    : '1.5px solid rgba(255,255,255,0.1)',
+                  background: mainTab === 'inventory'
+                    ? 'linear-gradient(135deg,rgba(99,102,241,0.28),rgba(79,70,229,0.18))'
+                    : 'rgba(255,255,255,0.04)',
+                  color: mainTab === 'inventory' ? '#a5b4fc' : '#94a3b8',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  fontSize: '1rem',
+                  textAlign: 'left',
+                  transition: 'all 0.2s',
+                  boxShadow: mainTab === 'inventory' ? '0 0 20px rgba(99,102,241,0.15)' : 'none',
+                }}
+              >
+                <div style={{ fontSize: '1.6rem', marginBottom: '8px' }}>📦</div>
+                <div style={{ fontSize: '1rem', fontWeight: 700 }}>Inventory Manager</div>
+                <div style={{ fontSize: '0.78rem', marginTop: '4px', color: mainTab === 'inventory' ? 'rgba(165,180,252,0.75)' : '#475569' }}>
+                  Add, edit, delete &amp; track medicine stock
+                </div>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {authUser && mainTab === 'inventory' && (
+          <InventoryManager />
+        )}
+
+        {authUser && mainTab === 'scanner' && (
+          <>
         <section className="panel upload-panel">
           <h2>Analyze prescription image</h2>
           <p className="hint">
@@ -438,10 +688,10 @@ function App() {
             </div>
 
             {result.validation?.openfda_note && (
-                <p className="fda-note">
-                  {result.validation.openfda_note}
-                </p>
-              )}
+              <p className="fda-note">
+                {result.validation.openfda_note}
+              </p>
+            )}
 
             {result.safety_alerts.length > 0 && (
               <div className="alerts" role="alert">
@@ -502,120 +752,120 @@ function App() {
                     const disp = dispensed[i];
                     const isDispensing = dispensing[i];
                     return (
-                    <tr key={i}>
-                      <td>
-                        <strong>{m.name_raw}</strong>
-                        {m.name_ocr_original && m.name_ocr_original !== m.name_raw && (
-                          <div style={{ fontSize: '0.75em', color: '#9ca3af' }}>OCR raw: {m.name_ocr_original}</div>
-                        )}
-                        {v && (
-                          <div className={`status-badge ${v.status}`} style={{ fontSize: '0.85em', marginTop: '4px' }}>
-                            {v.status === 'verified_candidate' ? '✅ Verified' : 
-                             v.status === 'unverified' ? '⚠️ Unverified' : '➖ Skipped'}
-                            {v.openfda?.generic_name && (
-                              <div className="generic-name" style={{ color: '#666' }}>({v.openfda.generic_name})</div>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        {(m.ingredients ?? []).length
-                          ? (m.ingredients ?? []).map((ing) => ing.name_raw).join(', ')
-                          : '—'}
-                      </td>
-                      <td>{(m.dosages ?? []).map((d) => `${d.value} ${d.unit}`).join(', ') || '—'}</td>
-                      <td>
-                        {(m.frequency_text ?? []).join(', ') || '—'}
-                        <div style={{fontSize: '0.8em', color: '#666', marginTop: '4px'}}>
-                          {m.schedule_1_0_1
-                            ? `(${m.schedule_1_0_1.morning}-${m.schedule_1_0_1.noon}-${m.schedule_1_0_1.night})`
-                            : ''}
-                        </div>
-                      </td>
-                      
-                      {/* INVENTORY SECTION — BUG 3 FIX: handles no_inventory_data */}
-                      <td className="cell-instructions">
-                        {inv ? (
-                          <div style={{ backgroundColor: '#f0f9ff', padding: '8px', borderRadius: '4px', border: '1px solid #bae6fd' }}>
-                            {inv.status === 'alternative_found' ? (
-                                <div>
-                                    <div style={{color: '#0369a1', fontWeight: 600}}>📦 {inv.inventory_match}</div>
-                                    <div style={{fontSize: '0.9em', marginTop: '4px'}}>📝 <i>{inv.dispensing_instruction}</i></div>
-                                    <div style={{fontSize: '0.85em', color: '#0c4a6e', marginTop: '4px'}}>📍 {inv.location}</div>
-                                    <div style={{fontSize: '0.85em', color: '#6b7280', marginTop: '2px'}}>Qty: {inv.dispense_quantity} units</div>
-                                </div>
-                            ) : inv.status === 'alternative_suggested' ? (
-                                <div>
-                                    <div style={{color: '#b45309', fontWeight: 600}}>⚠️ Out of Stock — Alternatives</div>
-                                    <div style={{fontSize: '0.85em', color: '#92400e', marginTop: '2px'}}>{inv.message}</div>
-                                    {inv.alternatives?.map((alt, ai) => (
-                                      <div key={ai} style={{backgroundColor: '#fef3c7', padding: '6px', borderRadius: '4px', marginTop: '6px', border: '1px solid #fcd34d'}}>
-                                        <div style={{fontWeight: 600, color: '#92400e'}}>💊 {alt.generic_name}</div>
-                                        <div style={{fontSize: '0.85em', color: '#78350f', marginTop: '2px'}}>💡 {alt.reason}</div>
-                                        {alt.available_brands?.map((b, bi) => (
-                                          <div key={bi} style={{fontSize: '0.85em', marginTop: '4px', paddingLeft: '8px', borderLeft: '2px solid #f59e0b'}}>
-                                            📦 {b.brand} ({b.strength_mg}mg {b.form}) — Stock: {b.stock_count}
-                                            <br/>📍 {b.location}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ))}
-                                </div>
-                            ) : inv.status === 'out_of_stock' ? (
-                                <div style={{color: '#b91c1c', fontWeight: 600}}>❌ Out of Stock — No Alternatives</div>
-                            ) : inv.status === 'no_inventory_data' ? (
-                                <div>
-                                    <div style={{color: '#64748b', fontWeight: 600}}>⚠️ No Inventory Data</div>
-                                    {inv.message && <div style={{fontSize: '0.82em', color: '#94a3b8', marginTop: '2px'}}>{inv.message}</div>}
-                                </div>
-                            ) : inv.status === 'error' ? (
-                                <div style={{color: '#dc2626', fontWeight: 600}}>⚠️ Lookup Error</div>
-                            ) : (
-                                <div style={{color: '#64748b'}}>➖ Unknown Status</div>
-                            )}
-                          </div>
-                        ) : '—'}
-                      </td>
-
-                      {/* DISPENSE BUTTON */}
-                      <td>
-                        {inv && inv.status === 'alternative_found' && inv.inventory_match && inv.dispense_quantity ? (
-                          disp ? (
-                            <div style={{
-                              padding: '6px 10px',
-                              borderRadius: '6px',
-                              fontSize: '0.85em',
-                              fontWeight: 600,
-                              backgroundColor: disp.success ? '#dcfce7' : '#fee2e2',
-                              color: disp.success ? '#166534' : '#991b1b',
-                            }}>
-                              {disp.success ? `✅ Dispensed ${disp.quantity}` : `❌ ${disp.message}`}
+                      <tr key={i}>
+                        <td>
+                          <strong>{m.name_raw}</strong>
+                          {m.name_ocr_original && m.name_ocr_original !== m.name_raw && (
+                            <div style={{ fontSize: '0.75em', color: '#9ca3af' }}>OCR raw: {m.name_ocr_original}</div>
+                          )}
+                          {v && (
+                            <div className={`status-badge ${v.status}`} style={{ fontSize: '0.85em', marginTop: '4px' }}>
+                              {v.status === 'verified_candidate' ? '✅ Verified' :
+                                v.status === 'unverified' ? '⚠️ Unverified' : '➖ Skipped'}
+                              {v.openfda?.generic_name && (
+                                <div className="generic-name" style={{ color: '#666' }}>({v.openfda.generic_name})</div>
+                              )}
                             </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isDispensing}
-                              onClick={() => onDispense(i, inv.inventory_match!, inv.dispense_quantity!)}
-                              style={{
-                                padding: '8px 16px',
-                                fontSize: '0.85em',
-                                fontWeight: 700,
-                                backgroundColor: '#2563eb',
-                                color: '#fff',
-                                border: 'none',
+                          )}
+                        </td>
+                        <td>
+                          {(m.ingredients ?? []).length
+                            ? (m.ingredients ?? []).map((ing) => ing.name_raw).join(', ')
+                            : '—'}
+                        </td>
+                        <td>{(m.dosages ?? []).map((d) => `${d.value} ${d.unit}`).join(', ') || '—'}</td>
+                        <td>
+                          {(m.frequency_text ?? []).join(', ') || '—'}
+                          <div style={{ fontSize: '0.8em', color: '#666', marginTop: '4px' }}>
+                            {m.schedule_1_0_1
+                              ? `(${m.schedule_1_0_1.morning}-${m.schedule_1_0_1.noon}-${m.schedule_1_0_1.night})`
+                              : ''}
+                          </div>
+                        </td>
+
+                        {/* INVENTORY SECTION — BUG 3 FIX: handles no_inventory_data */}
+                        <td className="cell-instructions">
+                          {inv ? (
+                            <div style={{ backgroundColor: '#f0f9ff', padding: '8px', borderRadius: '4px', border: '1px solid #bae6fd' }}>
+                              {inv.status === 'alternative_found' ? (
+                                <div>
+                                  <div style={{ color: '#0369a1', fontWeight: 600 }}>📦 {inv.inventory_match}</div>
+                                  <div style={{ fontSize: '0.9em', marginTop: '4px' }}>📝 <i>{inv.dispensing_instruction}</i></div>
+                                  <div style={{ fontSize: '0.85em', color: '#0c4a6e', marginTop: '4px' }}>📍 {inv.location}</div>
+                                  <div style={{ fontSize: '0.85em', color: '#6b7280', marginTop: '2px' }}>Qty: {inv.dispense_quantity} units</div>
+                                </div>
+                              ) : inv.status === 'alternative_suggested' ? (
+                                <div>
+                                  <div style={{ color: '#b45309', fontWeight: 600 }}>⚠️ Out of Stock — Alternatives</div>
+                                  <div style={{ fontSize: '0.85em', color: '#92400e', marginTop: '2px' }}>{inv.message}</div>
+                                  {inv.alternatives?.map((alt, ai) => (
+                                    <div key={ai} style={{ backgroundColor: '#fef3c7', padding: '6px', borderRadius: '4px', marginTop: '6px', border: '1px solid #fcd34d' }}>
+                                      <div style={{ fontWeight: 600, color: '#92400e' }}>💊 {alt.generic_name}</div>
+                                      <div style={{ fontSize: '0.85em', color: '#78350f', marginTop: '2px' }}>💡 {alt.reason}</div>
+                                      {alt.available_brands?.map((b, bi) => (
+                                        <div key={bi} style={{ fontSize: '0.85em', marginTop: '4px', paddingLeft: '8px', borderLeft: '2px solid #f59e0b' }}>
+                                          📦 {b.brand} ({b.strength_mg}mg {b.form}) — Stock: {b.stock_count}
+                                          <br />📍 {b.location}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : inv.status === 'out_of_stock' ? (
+                                <div style={{ color: '#b91c1c', fontWeight: 600 }}>❌ Out of Stock — No Alternatives</div>
+                              ) : inv.status === 'no_inventory_data' ? (
+                                <div>
+                                  <div style={{ color: '#64748b', fontWeight: 600 }}>⚠️ No Inventory Data</div>
+                                  {inv.message && <div style={{ fontSize: '0.82em', color: '#94a3b8', marginTop: '2px' }}>{inv.message}</div>}
+                                </div>
+                              ) : inv.status === 'error' ? (
+                                <div style={{ color: '#dc2626', fontWeight: 600 }}>⚠️ Lookup Error</div>
+                              ) : (
+                                <div style={{ color: '#64748b' }}>➖ Unknown Status</div>
+                              )}
+                            </div>
+                          ) : '—'}
+                        </td>
+
+                        {/* DISPENSE BUTTON */}
+                        <td>
+                          {inv && inv.status === 'alternative_found' && inv.inventory_match && inv.dispense_quantity ? (
+                            disp ? (
+                              <div style={{
+                                padding: '6px 10px',
                                 borderRadius: '6px',
-                                cursor: isDispensing ? 'wait' : 'pointer',
-                                opacity: isDispensing ? 0.6 : 1,
-                              }}
-                            >
-                              {isDispensing ? '⏳...' : `💊 Dispense ${inv.dispense_quantity}`}
-                            </button>
-                          )
-                        ) : (
-                          <span style={{ color: '#9ca3af', fontSize: '0.85em' }}>—</span>
-                        )}
-                      </td>
-                    </tr>
+                                fontSize: '0.85em',
+                                fontWeight: 600,
+                                backgroundColor: disp.success ? '#dcfce7' : '#fee2e2',
+                                color: disp.success ? '#166534' : '#991b1b',
+                              }}>
+                                {disp.success ? `✅ Dispensed ${disp.quantity}` : `❌ ${disp.message}`}
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isDispensing}
+                                onClick={() => onDispense(i, inv.inventory_match!, inv.dispense_quantity!)}
+                                style={{
+                                  padding: '8px 16px',
+                                  fontSize: '0.85em',
+                                  fontWeight: 700,
+                                  backgroundColor: '#2563eb',
+                                  color: '#fff',
+                                  border: 'none',
+                                  borderRadius: '6px',
+                                  cursor: isDispensing ? 'wait' : 'pointer',
+                                  opacity: isDispensing ? 0.6 : 1,
+                                }}
+                              >
+                                {isDispensing ? '⏳...' : `💊 Dispense ${inv.dispense_quantity}`}
+                              </button>
+                            )
+                          ) : (
+                            <span style={{ color: '#9ca3af', fontSize: '0.85em' }}>—</span>
+                          )}
+                        </td>
+                      </tr>
                     );
                   })}
                 </tbody>
@@ -660,10 +910,12 @@ function App() {
             </ul>
           )}
         </section>
+          </>
+        )}
       </main>
 
       <footer className="footer">
-        <span>Demo stack: FastAPI · Groq Dual-Agent Vision · spaCy NER · openFDA · RxNorm · RapidFuzz · MongoDB</span>
+        <span>MediSys@2026</span>
       </footer>
     </div>
   )

@@ -109,9 +109,37 @@ export interface DispenseResult {
 }
 
 export interface PrescriptionListItem {
-  id: number
+  id: string
   filename: string
   raw_text: string
   result: ProcessResult
   created_at: string
+}
+
+export interface UserProfile {
+  id?: string
+  username: string
+  created_at?: string
+}
+
+export interface AuthResponse {
+  access_token: string
+  token_type: string
+  user: UserProfile
+}
+
+export interface InventoryItem {
+  id?: string
+  brand: string
+  generic: string
+  strength_mg: number | string
+  form: string
+  stock_count: number
+  location: string
+}
+
+export interface InventorySummary {
+  week: { brand: string; quantity: number } | null
+  month: { brand: string; quantity: number } | null
+  year: { brand: string; quantity: number } | null
 }

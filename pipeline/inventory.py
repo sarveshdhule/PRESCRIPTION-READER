@@ -19,7 +19,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
-def _get_inventory_for_generic(generic_name: str) -> list[dict]:
+def _get_inventory_for_generic(username: str, generic_name: str) -> list[dict]:
     """Fetch all available inventory combinations for a given generic chemical."""
     db = get_db()
     if db is None or not generic_name:
@@ -27,7 +27,7 @@ def _get_inventory_for_generic(generic_name: str) -> list[dict]:
     
     # Use case-insensitive regex to handle variations like "AZITHROMYCIN" vs "Azithromycin"
     import re
-    query = {"generic": {"$regex": f"^{re.escape(generic_name)}$", "$options": "i"}, "stock_count": {"$gt": 0}}
+    query = {"username": username, "generic": {"$regex": f"^{re.escape(generic_name)}$", "$options": "i"}, "stock_count": {"$gt": 0}}
     docs = db.inventory.find(query)
     return [
         {
@@ -79,15 +79,15 @@ def _run_dosage_computation_model(prescription: dict, inventory_options: list[di
         return {"status": "error", "message": "Dosage computation model failed."}
 
 
-def _get_all_inventory_generics() -> list[str]:
+def _get_all_inventory_generics(username: str) -> list[str]:
     """Return all distinct generic names currently in stock."""
     db = get_db()
     if db is None:
         return []
-    return db.inventory.distinct("generic", {"stock_count": {"$gt": 0}})
+    return db.inventory.distinct("generic", {"username": username, "stock_count": {"$gt": 0}})
 
 
-def _find_therapeutic_alternatives(brand_name: str, generic_name: str) -> list[dict]:
+def _find_therapeutic_alternatives(username: str, brand_name: str, generic_name: str) -> list[dict]:
     """
     Use the local therapeutic-alternatives model to identify
     similar alternatives from what's actually available in our pharmacy inventory.
@@ -97,7 +97,7 @@ def _find_therapeutic_alternatives(brand_name: str, generic_name: str) -> list[d
         return []
 
     # Get all generics we actually have in stock
-    available_generics = _get_all_inventory_generics()
+    available_generics = _get_all_inventory_generics(username)
     if not available_generics:
         return []
 
@@ -128,7 +128,7 @@ def _find_therapeutic_alternatives(brand_name: str, generic_name: str) -> list[d
         enriched = []
         for alt in alt_generics:
             alt_generic = alt.get("generic_name", "")
-            inv_items = _get_inventory_for_generic(alt_generic)
+            inv_items = _get_inventory_for_generic(username, alt_generic)
             if inv_items:
                 enriched.append({
                     "generic_name": alt_generic,
@@ -142,7 +142,7 @@ def _find_therapeutic_alternatives(brand_name: str, generic_name: str) -> list[d
         return []
 
 
-def check_inventory(medicines: list[dict], validation_result: Optional[dict] = None) -> list[dict]:
+def check_inventory(username: str, medicines: list[dict], validation_result: Optional[dict] = None) -> list[dict]:
     """
     Applies inventory matching constraints.
     Returns a list of inventory statuses corresponding to the medicines list.
@@ -189,12 +189,12 @@ def check_inventory(medicines: list[dict], validation_result: Optional[dict] = N
             generic = generic[0]
 
         logger.info(f"Checking Pharmacy Inventory for Generic: {generic}")
-        inventory_options = _get_inventory_for_generic(generic)
+        inventory_options = _get_inventory_for_generic(username, generic)
 
         if not inventory_options:
             # Try to find therapeutic alternatives via local model
             logger.info(f"No exact generic match for '{generic}'. Searching for therapeutic alternatives...")
-            alternatives = _find_therapeutic_alternatives(raw_name, generic)
+            alternatives = _find_therapeutic_alternatives(username, raw_name, generic)
             
             if alternatives:
                 results.append({

@@ -10,14 +10,18 @@ import re
 import base64
 import logging
 import asyncio
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import List, Optional
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+import jwt
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from passlib.context import CryptContext
 from dotenv import load_dotenv
 
 # Pipeline imports
@@ -30,6 +34,13 @@ from pipeline.database import (
     list_prescriptions as db_list_prescriptions,
     get_prescription as db_get_prescription,
     is_connected as db_is_connected,
+    get_user_by_username,
+    create_user,
+    get_inventory,
+    add_inventory_item,
+    update_inventory_item,
+    delete_inventory_item,
+    get_inventory_summary,
 )
 from pipeline._model_config import VISION_PROMPT, JSON_STRUCTURING_PROMPT
 
@@ -54,6 +65,49 @@ app.add_middleware(
 
 # In-memory fallback when MongoDB is not available
 MEMORY_HISTORY: list[dict] = []
+pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
+token_scheme = HTTPBearer()
+JWT_SECRET = os.getenv("JWT_SECRET", "replace_this_secret")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRE_MIN = int(os.getenv("JWT_EXPIRE_MIN", "720"))
+
+
+class RegisterRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+def _create_access_token(username: str) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MIN)
+    payload = {"sub": username, "exp": expires}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def _safe_user(user: dict) -> dict:
+    return {
+        "username": user.get("username"),
+        "created_at": user.get("created_at"),
+    }
+
+
+def _get_current_user(credentials: HTTPAuthorizationCredentials = Depends(token_scheme)) -> dict:
+    token = credentials.credentials
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+    username = payload.get("sub")
+    if not username:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
+    user = get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
 
 
 
@@ -213,10 +267,82 @@ async def health_check():
     }
 
 
+@app.post("/api/auth/register")
+async def register(body: RegisterRequest):
+    username = body.username.strip().lower()
+    password = body.password
+    if len(username) < 3:
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters")
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if get_user_by_username(username):
+        raise HTTPException(status_code=409, detail="Username already exists")
+
+    password_hash = pwd_context.hash(password)
+    created = create_user(username, password_hash)
+    if not created:
+        raise HTTPException(status_code=500, detail="Failed to create user")
+
+    token = _create_access_token(username)
+    return {"access_token": token, "token_type": "bearer", "user": created}
+
+
+@app.post("/api/auth/login")
+async def login(body: LoginRequest):
+    username = body.username.strip().lower()
+    user = get_user_by_username(username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if not pwd_context.verify(body.password, user.get("password_hash", "")):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+
+    token = _create_access_token(username)
+    return {"access_token": token, "token_type": "bearer", "user": _safe_user(user)}
+
+
+@app.get("/api/inventory/summary")
+async def api_get_inventory_summary(_user: dict = Depends(_get_current_user)):
+    """Get the inventory deduction summary report."""
+    return get_inventory_summary(_user["username"])
+
+
+@app.get("/api/inventory")
+async def api_get_inventory(_user: dict = Depends(_get_current_user)):
+    """Get all inventory items for the current user."""
+    return get_inventory(_user["username"])
+
+
+@app.post("/api/inventory")
+async def api_add_inventory(item: dict, _user: dict = Depends(_get_current_user)):
+    """Add a new inventory item."""
+    added = add_inventory_item(_user["username"], item)
+    if not added:
+        raise HTTPException(status_code=500, detail="Failed to add inventory item")
+    return added
+
+
+@app.put("/api/inventory/{item_id}")
+async def api_update_inventory(item_id: str, updates: dict, _user: dict = Depends(_get_current_user)):
+    """Update an inventory item."""
+    success = update_inventory_item(_user["username"], item_id, updates)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to update inventory item or item not found")
+    return {"success": True}
+
+
+@app.delete("/api/inventory/{item_id}")
+async def api_delete_inventory(item_id: str, _user: dict = Depends(_get_current_user)):
+    """Delete an inventory item."""
+    success = delete_inventory_item(_user["username"], item_id)
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to delete inventory item or item not found")
+    return {"success": True}
+
+
 @app.get("/api/prescriptions")
-async def api_list_prescriptions():
+async def api_list_prescriptions(_user: dict = Depends(_get_current_user)):
     """List recent prescription uploads."""
-    results = db_list_prescriptions(limit=20)
+    results = db_list_prescriptions(_user["username"], limit=20)
     if results:
         return results
     # Fallback to in-memory
@@ -224,9 +350,9 @@ async def api_list_prescriptions():
 
 
 @app.get("/api/prescriptions/{doc_id}")
-async def api_get_prescription(doc_id: str):
+async def api_get_prescription(doc_id: str, _user: dict = Depends(_get_current_user)):
     """Get a single prescription by ID."""
-    result = db_get_prescription(doc_id)
+    result = db_get_prescription(_user["username"], doc_id)
     if not result:
         raise HTTPException(status_code=404, detail="Prescription not found")
     return result
@@ -236,6 +362,7 @@ async def api_get_prescription(doc_id: str):
 async def upload_prescription(
     file: UploadFile = File(...),
     preprocess: str = Form("false"),
+    _user: dict = Depends(_get_current_user),
 ):
     """
     PHASE 1: OCR + NLP extraction only.
@@ -324,7 +451,7 @@ async def upload_prescription(
 
 
 @app.post("/api/prescriptions/confirm")
-async def confirm_prescription(body: dict):
+async def confirm_prescription(body: dict, _user: dict = Depends(_get_current_user)):
     """
     PHASE 2: Pharmacist has reviewed/corrected medicine names.
     Now runs: Validation → Safety → Inventory lookup (NO auto-deduct).
@@ -365,7 +492,7 @@ async def confirm_prescription(body: dict):
         # ── Step 6: Inventory Lookup Agent (NO auto-deduct) ──
         logger.info("Running Pharmacy Inventory Agent...")
         from pipeline.inventory import check_inventory
-        inventory_matches = check_inventory(medicines, validation)
+        inventory_matches = check_inventory(_user["username"], medicines, validation)
 
         # ── Build full result ──
         result = {
@@ -381,6 +508,7 @@ async def confirm_prescription(body: dict):
 
         # ── Save to MongoDB ──
         saved = save_prescription(
+            username=_user["username"],
             filename=body.get("filename", "upload.png"),
             raw_text=raw_text,
             result=result,
@@ -402,7 +530,7 @@ async def confirm_prescription(body: dict):
 
 
 @app.post("/api/prescriptions/dispense")
-async def dispense_medicines(body: dict):
+async def dispense_medicines(body: dict, _user: dict = Depends(_get_current_user)):
     """
     PHASE 3: Pharmacist confirms which medicines to dispense.
     Deducts stock from MongoDB for each confirmed item.
@@ -422,7 +550,7 @@ async def dispense_medicines(body: dict):
             results.append({"brand": brand, "success": False, "message": "Invalid brand or quantity."})
             continue
 
-        success = deduct_inventory(brand, quantity)
+        success = deduct_inventory(_user["username"], brand, quantity)
         results.append({
             "brand": brand,
             "quantity": quantity,
